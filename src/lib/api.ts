@@ -244,6 +244,22 @@ export const questionsApi = {
   },
 };
 
+export type GeneratedQuestion = {
+  prompt: string;
+  explanation: string | null;
+  choices: QuestionChoice[];
+};
+
+export const aiApi = {
+  // Drafts only — nothing is persisted until the admin reviews a draft and saves it via
+  // questionsApi.create, exactly like a hand-typed question.
+  generateQuestions: (subjectId: number, data: { topic_id?: number; topic_name: string; grade_year?: string; count?: number }) =>
+    request<{ questions: GeneratedQuestion[] }>(`/admin/subjects/${subjectId}/questions/generate`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+};
+
 export const documentsApi = {
   list: (page = 1) => request<Paginated<AdminDocument>>(`/admin/documents?page=${page}`),
 };

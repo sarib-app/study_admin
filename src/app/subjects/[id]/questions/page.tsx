@@ -1,13 +1,13 @@
 'use client';
 
-import { ArrowLeft, CheckCircle2, Circle, Download, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Circle, Download, Sparkles, Trash2, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Protected } from '@/components/protected';
 import { Button, Card, ErrorText, Input, PageHeader, Select, Textarea } from '@/components/ui';
-import { questionsApi, topicsApi, type Question, type QuestionChoice, type Topic } from '@/lib/api';
+import { aiApi, questionsApi, topicsApi, type GeneratedQuestion, type Question, type QuestionChoice, type Topic } from '@/lib/api';
 
 const EMPTY_CHOICES: QuestionChoice[] = [
   { text: '', is_correct: true },
@@ -52,6 +52,14 @@ function QuestionBankContent() {
 
   const [importResult, setImportResult] = useState<{ created: number; errors: { row: number; errors: Record<string, string[]> }[] } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [aiTopicName, setAiTopicName] = useState('');
+  const [aiGradeYear, setAiGradeYear] = useState('');
+  const [aiCount, setAiCount] = useState(5);
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiDrafts, setAiDrafts] = useState<GeneratedQuestion[]>([]);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [savingDraftIndex, setSavingDraftIndex] = useState<number | null>(null);
 
   async function refresh() {
     setLoading(true);
@@ -129,6 +137,48 @@ function QuestionBankContent() {
     }
   }
 
+  async function handleGenerate() {
+    if (!aiTopicName.trim()) return;
+    setAiGenerating(true);
+    setAiError(null);
+    try {
+      const result = await aiApi.generateQuestions(subjectId, {
+        topic_id: topicId ? Number(topicId) : undefined,
+        topic_name: aiTopicName.trim(),
+        grade_year: aiGradeYear.trim() || undefined,
+        count: aiCount,
+      });
+      setAiDrafts(result.questions);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Failed to generate questions.');
+    } finally {
+      setAiGenerating(false);
+    }
+  }
+
+  async function handleSaveDraft(index: number) {
+    const draft = aiDrafts[index];
+    setSavingDraftIndex(index);
+    try {
+      await questionsApi.create(subjectId, {
+        topic_id: topicId ? Number(topicId) : undefined,
+        prompt: draft.prompt,
+        explanation: draft.explanation ?? undefined,
+        choices: draft.choices,
+      });
+      setAiDrafts((prev) => prev.filter((_, i) => i !== index));
+      await refresh();
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Failed to save that question.');
+    } finally {
+      setSavingDraftIndex(null);
+    }
+  }
+
+  function discardDraft(index: number) {
+    setAiDrafts((prev) => prev.filter((_, i) => i !== index));
+  }
+
   async function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -175,6 +225,61 @@ function QuestionBankContent() {
             )}
           </Card>
         )}
+
+        <Card>
+          <p className="mb-3 flex items-center gap-1.5 text-sm font-bold text-ink">
+            <Sparkles size={15} className="text-accent" /> Generate with AI
+          </p>
+          <div className="space-y-3">
+            <Input value={aiTopicName} onChange={(e) => setAiTopicName(e.target.value)} placeholder="Topic, e.g. Photosynthesis" />
+            <div className="flex gap-2">
+              <Input value={aiGradeYear} onChange={(e) => setAiGradeYear(e.target.value)} placeholder="Grade level (optional)" className="flex-1" />
+              <Input
+                type="number"
+                min={1}
+                max={10}
+                value={aiCount}
+                onChange={(e) => setAiCount(Number(e.target.value))}
+                className="w-20"
+              />
+            </div>
+            <Button type="button" onClick={handleGenerate} disabled={!aiTopicName.trim() || aiGenerating}>
+              {aiGenerating ? 'Generating…' : 'Generate questions'}
+            </Button>
+          </div>
+          <ErrorText>{aiError}</ErrorText>
+
+          {aiDrafts.length > 0 && (
+            <div className="mt-4 space-y-2">
+              {aiDrafts.map((draft, i) => (
+                <Card key={i} className="bg-bg/40">
+                  <p className="text-sm font-semibold text-ink">{draft.prompt}</p>
+                  <ul className="mt-2 space-y-0.5 text-sm">
+                    {draft.choices.map((c, ci) => (
+                      <li key={ci} className={c.is_correct ? 'font-medium text-bio' : 'text-faint'}>
+                        {c.is_correct ? '✓ ' : '· '}
+                        {c.text}
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      type="button"
+                      className="px-3 py-1.5 text-xs"
+                      disabled={savingDraftIndex === i}
+                      onClick={() => handleSaveDraft(i)}
+                    >
+                      {savingDraftIndex === i ? 'Adding…' : 'Add to bank'}
+                    </Button>
+                    <Button type="button" variant="outline" className="px-3 py-1.5 text-xs" onClick={() => discardDraft(i)}>
+                      Discard
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          )}
+        </Card>
 
         <Card>
           <form onSubmit={handleCreate} className="space-y-3">
